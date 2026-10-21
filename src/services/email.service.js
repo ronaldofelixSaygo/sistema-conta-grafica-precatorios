@@ -455,23 +455,24 @@ export async function notifyCreditRequest({ requestId, event = 'sent', byUser })
 const DES_STEP_LABELS = {
   DOCS_DESPACHANTE: '1. Docs do Despachante',
   EMISSAO_DMI:      '2. Emissão DMI',
-  EMISSAO_NF:       '3. Emissão NFs',
+  EMISSAO_NF:       '3. NFs (espelho) p/ validação',
   VALIDACAO_NF:     '4. Validação NFs',
-  PROTOCOLO_ICMS:   '5. Protocolo ICMS',
+  ENVIO_NF_OFICIAL: '5. NFs Finais',
+  PROTOCOLO_ICMS:   '6. Protocolo ICMS',
   CONCLUIDO:        'Concluído',
 };
 
-export function templateDesoneracaoStepChange({ clienteName, fromStep, toStep, byUserName, motivo }) {
+export function templateDesoneracaoStepChange({ clienteName, fromStep, toStep, byUserName, motivo, retorno = false }) {
   return {
-    subject: `[Desoneração] ${clienteName}: ${toStep}`,
+    subject: `[Desoneração] ${clienteName}: ${retorno ? 'retornou para ' : ''}${toStep}`,
     html: baseTemplate(`Desoneração — ${clienteName}`, `
-      <p>O processo de desoneração avançou de etapa.</p>
+      <p>${retorno ? 'O processo de desoneração <strong>retornou</strong> para uma etapa anterior e precisa ser refeito a partir dela.' : 'O processo de desoneração avançou de etapa.'}</p>
       <p style="background:#f4f5f8;padding:12px;border-radius:6px">
         <strong>De:</strong> ${escape(fromStep || '—')}<br>
         <strong>Para:</strong> ${escape(toStep)}<br>
         <strong>Por:</strong> ${escape(byUserName || '—')}
       </p>
-      ${motivo ? `<p><strong>Observação:</strong> ${escape(motivo)}</p>` : ''}
+      ${motivo ? `<p><strong>${retorno ? 'Motivo' : 'Observação'}:</strong> ${escape(motivo)}</p>` : ''}
       <p>Acesse o sistema para tomar as próximas ações.</p>
     `),
   };
@@ -479,7 +480,7 @@ export function templateDesoneracaoStepChange({ clienteName, fromStep, toStep, b
 
 // Notifica avanço de etapa no fluxo de desoneração. Chamada como fire-and-forget
 // (setImmediate) — nunca bloqueia a operação.
-export async function notifyDesoneracaoStepAdvance({ desoneracaoId, fromStep, toStep, byUser, motivo }) {
+export async function notifyDesoneracaoStepAdvance({ desoneracaoId, fromStep, toStep, byUser, motivo, retorno = false }) {
   const s = await getSettings();
   console.log('[email] notifyDesoneracaoStepAdvance', { desoneracaoId, fromStep, toStep, enabled: s.enabled, flag: s.notifyDesoneracaoStepChange });
   if (!s.enabled) { console.warn('[email] notifyDesoneracaoStepAdvance skip: email desabilitado'); return; }
@@ -504,6 +505,7 @@ export async function notifyDesoneracaoStepAdvance({ desoneracaoId, fromStep, to
     toStep:   DES_STEP_LABELS[toStep]   || toStep,
     byUserName: byUser?.name,
     motivo,
+    retorno,
   });
   console.log('[email] notifyDesoneracaoStepAdvance enviando pra', tos);
   for (const to of tos) {

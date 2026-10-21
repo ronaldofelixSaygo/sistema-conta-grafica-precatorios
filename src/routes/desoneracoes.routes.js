@@ -38,6 +38,8 @@ router.put('/:id',               requireStaffOrPartnerEscritorio, ctrl.update);
 router.post('/:id/step/:etapa',  requireStaffOrPartnerEscritorio, ctrl.setStepParceiro);
 // Advance e demais ações: autorização granular no service (canActOnStep)
 router.post('/:id/advance',      ctrl.advance);
+// Voltar para uma etapa anterior (autorização granular no service)
+router.post('/:id/retornar',     ctrl.retornarEtapa);
 router.post('/:id/approve',      requireStaffOrClient, ctrl.approve);
 router.post('/:id/cancel',       ctrl.cancel);
 

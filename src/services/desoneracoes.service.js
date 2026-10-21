@@ -338,6 +338,9 @@ export async function getDesoneracao(id, user = null) {
     const podeAtuar = user ? canActOnStepCached(user, r, s, cfg).ok : false;
     return { ...s, config: cfg, podeAtuar };
   });
+  // Retorno de etapa (voltar para uma etapa anterior já concluída)
+  r.podeRetornar = user ? await podeRetornarEtapa(user, r) : false;
+  r.etapasRetornaveis = r.podeRetornar ? etapasRetornaveis(r) : [];
   return r;
 }
 
@@ -561,7 +564,7 @@ export async function advanceStep(user, id, { parceiroId, notes } = {}) {
         where: { deletedAt: null },
         select: { id: true, tipo: true, validada: true, rejeitada: true, oficialNome: true },
       },
-      documentos: { select: { tipo: true } },
+      documentos: { select: { tipo: true, createdAt: true } },
     },
   });
   if (!cur) { const e = new Error('Desoneração não encontrada'); e.status = 404; throw e; }
@@ -584,6 +587,24 @@ export async function advanceStep(user, id, { parceiroId, notes } = {}) {
   if (faltando.length) {
     const e = new Error(`Documentos obrigatórios faltando: ${faltando.join(', ')}`);
     e.status = 400; throw e;
+  }
+
+  // Etapa REABERTA por retorno: os documentos obrigatórios precisam ser
+  // anexados de novo (os anteriores ao retorno não contam), senão o processo
+  // avançaria com o mesmo arquivo errado. Só se aplica a processos que já
+  // tiveram algum retorno — o fluxo normal não muda.
+  if (obrigatorios.length && stepObj?.startedAt) {
+    const houveRetorno = await prisma.desoneracaoEvento.count({
+      where: { desoneracaoId: id, acao: 'ETAPA_RETORNADA' },
+    });
+    if (houveRetorno) {
+      const novos = new Set(cur.documentos.filter(d => d.createdAt >= stepObj.startedAt).map(d => d.tipo));
+      const reenviar = obrigatorios.filter(t => !novos.has(t));
+      if (reenviar.length) {
+        const e = new Error(`Esta etapa foi reaberta — anexe novamente: ${reenviar.join(', ')} (exclua os arquivos anteriores ao retorno, se estiverem errados)`);
+        e.status = 400; throw e;
+      }
+    }
   }
 
   // EMISSAO_DMI: o valor do ICMS é LIDO automaticamente da DMI anexada
@@ -1066,6 +1087,120 @@ export async function devolverNfsCliente(user, id) {
     });
   });
   return { ok: true };
+}
+
+// =====================================================================
+// RETORNO DE ETAPA — volta o processo para uma etapa anterior já concluída.
+// Ex.: cliente enviou espelhos OK (validados), mas emitiu as NFs FINAIS errado.
+// O escritório (responsável pelo Protocolo ICMS) volta de "6. Protocolo ICMS"
+// (ou "5. NFs Finais") para "3. NFs (espelho) p/ validação".
+//
+// Quem pode:
+//  - ADM/SAYGO: sempre.
+//  - Quem pode atuar na etapa ATUAL (mesma regra do "Avançar").
+//  - Em AGUARDANDO_APROVACAO: o cliente dono e o responsável pelo Protocolo ICMS.
+// Status permitido: EM_ANDAMENTO ou AGUARDANDO_APROVACAO (CONCLUIDA já gerou
+// movimentação no extrato e não pode voltar por aqui).
+//
+// Efeitos:
+//  - Etapas de [destino .. atual] são reabertas (completedAt = null); a etapa
+//    destino recebe startedAt = agora (SLA recomeça), as posteriores ficam sem startedAt.
+//  - Se o destino é ≤ VALIDACAO_NF: as validações das NFs são zeradas para que
+//    o escritório valide novamente (as NFs em si são mantidas — o cliente
+//    exclui/substitui o que estiver errado na etapa 3).
+//  - Documentos são MANTIDOS (trilha). O responsável de cada etapa reaberta
+//    pode excluir/substituir quando a etapa voltar a ser a atual.
+//  - Evento ETAPA_RETORNADA com o motivo + e-mail para os envolvidos.
+// =====================================================================
+function etapasRetornaveis(d) {
+  const ordem = STEPS_ORDER.filter(s => s !== 'CONCLUIDO');
+  const idxAtual = d.currentStep === 'CONCLUIDO' ? ordem.length : ordem.indexOf(d.currentStep);
+  if (idxAtual <= 0) return [];
+  return ordem.slice(0, idxAtual);
+}
+
+async function podeRetornarEtapa(user, d) {
+  if (!user) return false;
+  if (!(d.status === 'EM_ANDAMENTO' || d.status === 'AGUARDANDO_APROVACAO')) return false;
+  if (!etapasRetornaveis(d).length) return false;
+  if (user.role === 'ADM' || user.role === 'SAYGO') return true;
+  if (d.status === 'AGUARDANDO_APROVACAO') {
+    if (user.role === 'CLIENT' && user.clienteId === d.clienteId) return true;
+    const prot = (d.steps || []).find(s => s.etapa === 'PROTOCOLO_ICMS');
+    if (!prot) return false;
+    return (await canActOnStep(user, d, prot)).ok;
+  }
+  const cur = (d.steps || []).find(s => s.etapa === d.currentStep) || { etapa: d.currentStep, parceiroId: null };
+  return (await canActOnStep(user, d, cur)).ok;
+}
+
+export async function retornarEtapa(user, id, { etapaDestino, motivo } = {}) {
+  const cur = await prisma.desoneracao.findUnique({ where: { id }, include: { steps: true } });
+  if (!cur) { const e = new Error('Desoneração não encontrada'); e.status = 404; throw e; }
+  if (!(cur.status === 'EM_ANDAMENTO' || cur.status === 'AGUARDANDO_APROVACAO')) {
+    const e = new Error(cur.status === 'CONCLUIDA'
+      ? 'Desoneração já concluída (movimentação gerada) — não é possível voltar etapa'
+      : `Status ${cur.status} não permite voltar etapa`);
+    e.status = 400; throw e;
+  }
+  const motivoTxt = String(motivo || '').trim();
+  if (!motivoTxt) { const e = new Error('Informe o motivo do retorno'); e.status = 400; throw e; }
+  const permitidas = etapasRetornaveis(cur);
+  if (!permitidas.includes(etapaDestino)) {
+    const e = new Error('Etapa de destino inválida — só é possível voltar para uma etapa anterior à atual');
+    e.status = 400; throw e;
+  }
+  if (!(await podeRetornarEtapa(user, cur))) {
+    const e = new Error('Sem permissão para voltar a etapa deste processo'); e.status = 403; throw e;
+  }
+
+  const etapaOrigem = cur.currentStep;
+  const ordem = STEPS_ORDER.filter(s => s !== 'CONCLUIDO');
+  const idxDest = ordem.indexOf(etapaDestino);
+  const idxOrig = etapaOrigem === 'CONCLUIDO' ? ordem.length - 1 : ordem.indexOf(etapaOrigem);
+  const reabertas = ordem.slice(idxDest, idxOrig + 1);
+  const resetaValidacao = idxDest <= ordem.indexOf('VALIDACAO_NF');
+  const now = new Date();
+
+  await prisma.$transaction(async (tx) => {
+    for (const etapa of reabertas) {
+      const isDest = etapa === etapaDestino;
+      await tx.desoneracaoStep.upsert({
+        where: { desoneracaoId_etapa: { desoneracaoId: id, etapa } },
+        update: {
+          completedAt: null, completedById: null,
+          startedAt: isDest ? now : null,
+          ...(isDest ? { notes: `Retornado de ${etapaOrigem}: ${motivoTxt}` } : {}),
+        },
+        create: { desoneracaoId: id, etapa, parceiroId: null, startedAt: isDest ? now : null },
+      });
+    }
+    if (resetaValidacao) {
+      await tx.desoneracaoNota.updateMany({
+        where: { desoneracaoId: id, deletedAt: null, validada: true },
+        data: { validada: false, validadaAt: null, validadaPorId: null },
+      });
+    }
+    await tx.desoneracao.update({
+      where: { id },
+      data: { currentStep: etapaDestino, status: 'EM_ANDAMENTO' },
+    });
+    await tx.desoneracaoEvento.create({
+      data: {
+        desoneracaoId: id, etapa: etapaDestino, acao: 'ETAPA_RETORNADA',
+        descricao: `Retornado de ${etapaOrigem} para ${etapaDestino} por ${user.name} — motivo: ${motivoTxt}`
+          + (resetaValidacao ? ' (validações das NFs zeradas)' : ''),
+        byUserId: user.id,
+      },
+    });
+  });
+  setImmediate(() => {
+    email.notifyDesoneracaoStepAdvance({
+      desoneracaoId: id, fromStep: etapaOrigem, toStep: etapaDestino, byUser: user,
+      motivo: motivoTxt, retorno: true,
+    }).catch(err => console.warn('[desoneracoes] notify retorno falhou:', err.message));
+  });
+  return getDesoneracao(id, user);
 }
 
 // === Documentos ===

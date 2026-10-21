@@ -113,6 +113,16 @@ export async function removeNota(req, res, next) {
 export async function uploadNota(req, res, next) {
   try { res.status(201).json(await svc.uploadNota(req.user, req.params.id, req.file, req.body?.tipo)); } catch (e) { next(e); }
 }
+export async function retornarEtapa(req, res, next) {
+  try {
+    const r = await svc.retornarEtapa(req.user, req.params.id, {
+      etapaDestino: req.body?.etapaDestino, motivo: req.body?.motivo,
+    });
+    await logAction({ user: req.user, action: 'RETURN_STEP', entity: 'desoneracao', entityId: req.params.id, ip: req.ip,
+      details: `→ ${req.body?.etapaDestino}: ${req.body?.motivo || ''}` });
+    res.json(r);
+  } catch (e) { next(e); }
+}
 export async function devolverNfs(req, res, next) {
   try { res.json(await svc.devolverNfsCliente(req.user, req.params.id)); } catch (e) { next(e); }
 }

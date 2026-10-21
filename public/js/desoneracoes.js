@@ -295,6 +295,36 @@ window.VIEW_desoneracoes = (() => {
     return cfg?.label || '';
   }
 
+  // Bloco "Voltar etapa": botão + formulário (etapa destino + motivo).
+  // Permissão e etapas possíveis vêm do backend (d.podeRetornar / d.etapasRetornaveis).
+  function renderRetorno(d) {
+    if (!d.podeRetornar || !(d.etapasRetornaveis || []).length) return '';
+    const opts = d.etapasRetornaveis.slice().reverse()
+      .map(e => `<option value="${e}">${STEP_LABELS[e] || e}</option>`).join('');
+    return `
+      <div id="des-retorno-box" style="display:none;margin-top:.7rem;padding:.7rem;border:1px solid var(--amber, #f59e0b);border-radius:8px;background:rgba(245,158,11,.06)">
+        <div style="font-weight:600;margin-bottom:.4rem">↩ Voltar o processo para uma etapa anterior</div>
+        <div class="muted small" style="margin-bottom:.5rem">As etapas a partir do destino serão reabertas e precisarão ser concluídas novamente. Se o destino for a etapa 3 ou 4, as validações das NFs são zeradas para nova validação. Documentos já anexados são mantidos — o responsável exclui/substitui o que estiver errado.</div>
+        <label class="small">Voltar para</label>
+        <select id="des-retorno-etapa" style="width:100%;margin-bottom:.5rem">${opts}</select>
+        <label class="small">Motivo (obrigatório)</label>
+        <textarea id="des-retorno-motivo" rows="2" style="width:100%" placeholder="Ex.: NF de saída final emitida com CFOP errado"></textarea>
+        <div class="form-actions" style="margin-top:.5rem">
+          <button class="btn" id="des-retorno-cancel">Cancelar</button>
+          <button class="btn warn" id="des-retorno-confirm" style="background:#f59e0b;color:#fff;border-color:#f59e0b">Confirmar retorno</button>
+        </div>
+      </div>`;
+  }
+  // Aviso quando a etapa atual foi reaberta por um retorno (mostra o motivo).
+  function renderAvisoRetorno(d) {
+    const ultimo = (d.eventos || []).find(e => e.acao === 'ETAPA_AVANCADA' || e.acao === 'ETAPA_RETORNADA');
+    if (!ultimo || ultimo.acao !== 'ETAPA_RETORNADA' || ultimo.etapa !== d.currentStep) return '';
+    return `<div class="small" style="margin:.4rem 0;padding:.5rem .7rem;border-left:3px solid #f59e0b;background:rgba(245,158,11,.08);border-radius:0 6px 6px 0">
+      ↩ <strong>Etapa reaberta</strong> por ${UI.escapeHtml(ultimo.byUser?.name || '—')} em ${UI.fmtDateTime(ultimo.createdAt)}<br>
+      <span class="muted">${UI.escapeHtml(ultimo.descricao || '')}</span>
+    </div>`;
+  }
+
   function renderPainel(d, isStaff, isOwnerClient = false) {
     const canCancel = isStaff || isOwnerClient;
     if (d.status === 'CONCLUIDA') {
@@ -324,11 +354,13 @@ window.VIEW_desoneracoes = (() => {
           }</td></tr>
         </tbody></table>
         ${(!d.valorIcmsDesonerado || d.valorIcmsDesonerado <= 0) ? '<div class="muted small" style="color:var(--amber)">⚠ Não foi possível ler o "ICMS Comp. C/Gráfica" da DMI. Informe o valor manualmente para concluir.</div>' : ''}
-        ${(canApprove || canCancel) ? `
+        ${(canApprove || canCancel || d.podeRetornar) ? `
           <div class="form-actions" style="margin-top:.6rem">
             ${canCancel ? '<button class="btn danger" id="des-cancel-btn">Cancelar desoneração</button>' : ''}
+            ${d.podeRetornar ? '<button class="btn" id="des-retorno-btn">↩ Voltar etapa</button>' : ''}
             ${canApprove ? '<button class="btn primary" id="des-approve-btn">✓ Aprovar e criar movimentação</button>' : ''}
           </div>` : ''}
+        ${renderRetorno(d)}
       </div>`;
     }
     // EM_ANDAMENTO
@@ -338,6 +370,7 @@ window.VIEW_desoneracoes = (() => {
     return `<div class="panel">
       <h3>Etapa atual: ${STEP_LABELS[d.currentStep]}</h3>
       <div class="muted small" style="margin:.3rem 0">Responsável: <strong>${respLabel || '—'}</strong></div>
+      ${renderAvisoRetorno(d)}
       ${isStaff ? `
         <div style="display:flex;gap:.6rem;align-items:center;margin:.5rem 0">
           <label class="muted small">Trocar parceiro:</label>
@@ -349,8 +382,10 @@ window.VIEW_desoneracoes = (() => {
       ` : ''}
       <div class="form-actions">
         ${canCancel ? '<button class="btn danger" id="des-cancel-btn">Cancelar processo</button>' : ''}
+        ${d.podeRetornar ? '<button class="btn" id="des-retorno-btn">↩ Voltar etapa</button>' : ''}
         ${podeAvancar ? '<button class="btn primary" id="des-advance-btn">Avançar etapa →</button>' : ''}
       </div>
+      ${renderRetorno(d)}
       ${!podeAvancar ? `<div class="muted small" style="margin-top:.4rem">⚠ Esta etapa precisa ser avançada pelo responsável: <strong>${respLabel}</strong>.</div>` : ''}
       <div class="muted small" style="margin-top:.4rem">Documentos obrigatórios são verificados ao avançar.</div>
     </div>`;
@@ -632,6 +667,7 @@ window.VIEW_desoneracoes = (() => {
       CRIADA:             { ico: '➕', cor: '#3b82f6', label: 'Criada' },
       ETAPA_AVANCADA:     { ico: '→',  cor: '#3b82f6', label: 'Etapa avançada' },
       ETAPA_DEVOLVIDA:    { ico: '↩',  cor: '#f59e0b', label: 'Etapa devolvida' },
+      ETAPA_RETORNADA:    { ico: '↩',  cor: '#f59e0b', label: 'Retornado para etapa anterior' },
       NF_ANEXADA:         { ico: '📎', cor: '#22c55e', label: 'NF anexada' },
       NF_VALIDADA:        { ico: '✓',  cor: '#22c55e', label: 'NF validada' },
       NF_REJEITADA:       { ico: '✗',  cor: '#ef4444', label: 'NF rejeitada' },
@@ -675,6 +711,27 @@ window.VIEW_desoneracoes = (() => {
         // Antes era openDetail() + render() em paralelo — payload duplo a cada clique.
         openDetail(id);
       } catch (e) { UI.toast(e.message, 'err'); }
+    });
+    // Voltar etapa
+    const retBox = document.getElementById('des-retorno-box');
+    document.getElementById('des-retorno-btn')?.addEventListener('click', () => {
+      if (!retBox) return;
+      retBox.style.display = retBox.style.display === 'none' ? 'block' : 'none';
+      if (retBox.style.display === 'block') document.getElementById('des-retorno-motivo')?.focus();
+    });
+    document.getElementById('des-retorno-cancel')?.addEventListener('click', () => { if (retBox) retBox.style.display = 'none'; });
+    document.getElementById('des-retorno-confirm')?.addEventListener('click', async (ev) => {
+      const etapaDestino = document.getElementById('des-retorno-etapa')?.value;
+      const motivo = (document.getElementById('des-retorno-motivo')?.value || '').trim();
+      if (!etapaDestino) return UI.toast('Escolha a etapa de destino', 'err');
+      if (!motivo) return UI.toast('Informe o motivo do retorno', 'err');
+      if (!confirm(`Voltar o processo para "${STEP_LABELS[etapaDestino]}"?\nAs etapas seguintes precisarão ser refeitas.`)) return;
+      ev.target.disabled = true;
+      try {
+        await API.post(`/api/desoneracoes/${id}/retornar`, { etapaDestino, motivo });
+        UI.toast('Processo retornado para ' + STEP_LABELS[etapaDestino]);
+        openDetail(id);
+      } catch (e) { ev.target.disabled = false; UI.toast(e.message, 'err'); }
     });
     // Cancelar
     document.getElementById('des-cancel-btn')?.addEventListener('click', async () => {
