@@ -127,6 +127,7 @@ model Cliente {
   nome                String
   cnpj                String?
   cnpjFilial          String?
+  email               String?  // e-mail do cliente (fallback p/ pesquisas quando nao ha usuario)
   escritorio          String?  // ⬅︎ vínculo do Parceiro (campo-chave do role PARTNER)
   locacaoSala         String?
   aberturaFilial      String?

@@ -69,6 +69,7 @@ window.VIEW_clientes = (() => {
           ${c.cnpj          !== undefined ? fieldHtml('CNPJ', c.cnpj) : ''}
           ${c.cnpjFilial    !== undefined ? fieldHtml('CNPJ filial', c.cnpjFilial) : ''}
           ${fieldHtml('Escritório (parceiro principal)', c.escritorio)}
+          ${c.email !== undefined ? fieldHtml('E-mail', c.email) : ''}
         </div>
       </div>
       <div class="panel">
@@ -189,6 +190,7 @@ window.VIEW_clientes = (() => {
         <div class="full"><label>Nome *</label><input name="nome" required value="${UI.escapeHtml(cli.nome||'')}"></div>
         <div><label>CNPJ</label><input name="cnpj" data-mask="cnpj" maxlength="18" value="${UI.escapeHtml(cli.cnpj||'')}"></div>
         <div><label>CNPJ filial</label><input name="cnpj_filial" data-mask="cnpj" maxlength="18" value="${UI.escapeHtml(cli.cnpjFilial||'')}"></div>
+        <div class="full"><label>E-mail</label><input type="email" name="email" value="${UI.escapeHtml(cli.email||'')}" placeholder="email@empresa.com — usado em pesquisas quando o cliente não tem usuário"></div>
         <div class="full"><label>Escritório (Interveniente principal)</label>
           ${(() => {
             const opts = escritoriosDisponiveis();
