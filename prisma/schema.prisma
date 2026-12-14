@@ -248,6 +248,9 @@ model Message {
   // essa mensagem. Usado pelo cron de re-notificação (a cada N min, se ainda
   // não foi lida, manda de novo). Null = nunca notificou.
   lastChatNotifiedAt DateTime?
+  // Quantos LEMBRETES (além do aviso imediato) já foram enviados por e-mail.
+  // Limitado por EmailSettings.chatNotifyMaxReminders.
+  chatNotifyCount    Int          @default(0)
   createdAt      DateTime     @default(now())
 
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -581,6 +584,11 @@ model EmailSettings {
   // Manda imediato + repete a cada `chatNotifyMinutes` minutos enquanto não lida.
   notifyChat                   Boolean @default(true)
   chatNotifyMinutes            Int     @default(15)
+  // Máximo de lembretes por mensagem não lida (0 = só o aviso imediato).
+  chatNotifyMaxReminders       Int     @default(1)
+  // Só envia e-mails de chat em horário comercial (seg–sex, 8h–18h, Brasília).
+  // Fora disso, o aviso fica para o próximo horário útil (agrupado).
+  chatNotifyBusinessHours      Boolean @default(true)
 
   // Quais perfis recebem cada tipo de notificação (array de roles: ADM, SAYGO, PARTNER, CLIENT)
   notifyKanbanStageChangeRoles      Json @default("[\"ADM\",\"SAYGO\",\"PARTNER\",\"CLIENT\"]")

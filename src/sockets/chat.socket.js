@@ -76,6 +76,26 @@ export function bindChatSockets(io) {
               select: { id: true, content: true, readAt: true, lastChatNotifiedAt: true },
             });
             if (!m || m.readAt) return; // já leu — não notifica
+            // Anti-spam: fora do horário comercial (se configurado) não envia o
+            // aviso imediato — o job de lembretes manda um resumo no próximo
+            // horário útil.
+            const cfg = await email.getSettingsSafe();
+            if (cfg.chatNotifyBusinessHours !== false && !email.isHorarioComercialBR()) return;
+            // Anti-spam: se o destinatário já recebeu aviso desta conversa há
+            // menos de `chatNotifyMinutes` e ainda não leu, não manda outro
+            // e-mail (rajada de mensagens = 1 e-mail só).
+            const minutes = Math.max(5, Number(cfg.chatNotifyMinutes) || 15);
+            const recente = await prisma.message.findFirst({
+              where: {
+                id: { not: msg.id }, fromUserId: me.id, toUserId, readAt: null,
+                lastChatNotifiedAt: { gte: new Date(Date.now() - minutes * 60_000) },
+              },
+              select: { id: true },
+            });
+            if (recente) {
+              await prisma.message.update({ where: { id: msg.id }, data: { lastChatNotifiedAt: new Date() } });
+              return;
+            }
             const to = await prisma.user.findUnique({
               where: { id: toUserId }, select: { id: true, email: true, name: true, active: true, receberEmails: true },
             });

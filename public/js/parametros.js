@@ -1128,10 +1128,13 @@ window.VIEW_parametros = (() => {
 
           <div class="full"><label><input type="checkbox" name="notifyChat" ${s.notifyChat!==false?'checked':''}> <strong>Chat — avisar destinatário por e-mail</strong></label></div>
           <div class="full" style="display:flex;align-items:center;gap:.6rem">
-            <label style="margin:0">Re-notificar a cada</label>
-            <input type="number" name="chatNotifyMinutes" min="1" max="1440" step="1" value="${s.chatNotifyMinutes||15}" style="width:90px">
-            <span class="muted small">minutos enquanto a mensagem não for lida</span>
+            <label style="margin:0">Lembrete</label>
+            <input type="number" name="chatNotifyMaxReminders" min="0" max="5" step="1" value="${s.chatNotifyMaxReminders ?? 1}" style="width:70px">
+            <span class="muted small">vez(es) por mensagem não lida (0 = só o aviso imediato), enviado</span>
+            <input type="number" name="chatNotifyMinutes" min="5" max="1440" step="1" value="${s.chatNotifyMinutes||15}" style="width:90px">
+            <span class="muted small">minutos após o aviso anterior — agrupado em 1 e-mail por destinatário</span>
           </div>
+          <div class="full"><label><input type="checkbox" name="chatNotifyBusinessHours" ${s.chatNotifyBusinessHours!==false?'checked':''}> Enviar e-mails de chat só em horário comercial (seg–sex, 8h–18h)</label></div>
 
           <div class="full form-actions">
             <button type="button" class="btn" id="email-test">Enviar e-mail de teste</button>
@@ -1181,6 +1184,8 @@ window.VIEW_parametros = (() => {
         notifyDesoneracaoStepChangeRoles: fd.getAll('notifyDesoneracaoStepChangeRoles'),
         notifyChat:                   !!fd.get('notifyChat'),
         chatNotifyMinutes:            Number(fd.get('chatNotifyMinutes')) || 15,
+        chatNotifyMaxReminders:       Number(fd.get('chatNotifyMaxReminders')) || 0,
+        chatNotifyBusinessHours:      !!fd.get('chatNotifyBusinessHours'),
       };
       if (tokenVal) data.apiToken = tokenVal;
       const fb = document.getElementById('email-feedback');

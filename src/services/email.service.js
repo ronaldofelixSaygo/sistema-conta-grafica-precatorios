@@ -60,6 +60,8 @@ export async function getSettingsSafe() {
     notifyDesoneracaoStepChange: s.notifyDesoneracaoStepChange !== false,
     notifyChat:                  s.notifyChat !== false,
     chatNotifyMinutes:           Number(s.chatNotifyMinutes) || 15,
+    chatNotifyMaxReminders:      s.chatNotifyMaxReminders ?? 1,
+    chatNotifyBusinessHours:     s.chatNotifyBusinessHours !== false,
     notifyKanbanStageChangeRoles:      s.notifyKanbanStageChangeRoles      || ['ADM','SAYGO','PARTNER','CLIENT'],
     notifyKanbanStageDoneRoles:        s.notifyKanbanStageDoneRoles        || ['ADM','SAYGO','PARTNER','CLIENT'],
     notifyPartnerRequestRoles:         s.notifyPartnerRequestRoles         || ['ADM','SAYGO','PARTNER'],
@@ -94,7 +96,9 @@ export async function updateSettings(data) {
   if (data.notifyCreditRequest         !== undefined) upd.notifyCreditRequest          = !!data.notifyCreditRequest;
   if (data.notifyDesoneracaoStepChange !== undefined) upd.notifyDesoneracaoStepChange  = !!data.notifyDesoneracaoStepChange;
   if (data.notifyChat                  !== undefined) upd.notifyChat                   = !!data.notifyChat;
-  if (data.chatNotifyMinutes           !== undefined) upd.chatNotifyMinutes            = Math.max(1, Math.min(1440, Number(data.chatNotifyMinutes) || 15));
+  if (data.chatNotifyMinutes           !== undefined) upd.chatNotifyMinutes            = Math.max(5, Math.min(1440, Number(data.chatNotifyMinutes) || 15));
+  if (data.chatNotifyMaxReminders      !== undefined) upd.chatNotifyMaxReminders       = Math.max(0, Math.min(5, Math.floor(Number(data.chatNotifyMaxReminders)) || 0));
+  if (data.chatNotifyBusinessHours     !== undefined) upd.chatNotifyBusinessHours      = !!data.chatNotifyBusinessHours;
   // Roles por trigger
   if (data.notifyKanbanStageChangeRoles      !== undefined) upd.notifyKanbanStageChangeRoles      = sanitizeRoles(data.notifyKanbanStageChangeRoles);
   if (data.notifyKanbanStageDoneRoles        !== undefined) upd.notifyKanbanStageDoneRoles        = sanitizeRoles(data.notifyKanbanStageDoneRoles);
@@ -547,6 +551,41 @@ export async function notifyChatMessage({ messageId, fromUser, toUser, content }
       context: 'chat_message', contextId: messageId,
     }).catch(() => {});
   }
+}
+
+// Horário comercial em Brasília: seg–sex, 8h às 18h.
+export function isHorarioComercialBR(date = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo', weekday: 'short', hour: 'numeric', hour12: false,
+  }).formatToParts(date).map(p => [p.type, p.value]));
+  const h = Number(parts.hour) % 24;
+  return !['Sat', 'Sun'].includes(parts.weekday) && h >= 8 && h < 18;
+}
+
+// Lembrete AGRUPADO: um único e-mail por destinatário com todas as mensagens
+// de chat ainda não lidas (em vez de 1 e-mail por mensagem a cada N minutos).
+export async function notifyChatReminderDigest({ toUser, mensagens }) {
+  if (!toUser?.email || !mensagens?.length) return;
+  if (toUser.receberEmails === false) return;
+  const s = await getSettings();
+  if (!s.enabled || s.notifyChat === false) return;
+  const porRemetente = new Map();
+  for (const m of mensagens) {
+    const nome = m.from?.name || 'um usuário';
+    porRemetente.set(nome, (porRemetente.get(nome) || 0) + 1);
+  }
+  const total = mensagens.length;
+  const lista = [...porRemetente.entries()]
+    .map(([nome, n]) => `<li>${escape(nome)}: ${n} mensage${n > 1 ? 'ns' : 'm'}</li>`).join('');
+  const tpl = {
+    subject: `[Vision] Você tem ${total} mensage${total > 1 ? 'ns' : 'm'} não lida${total > 1 ? 's' : ''} no chat`,
+    html: baseTemplate('Mensagens não lidas no chat', `
+      <p>Você tem <strong>${total}</strong> mensage${total > 1 ? 'ns' : 'm'} aguardando leitura:</p>
+      <ul>${lista}</ul>
+      <p>Acesse o sistema para ler e responder.</p>
+    `),
+  };
+  await sendMail({ ...tpl, to: toUser.email, context: 'chat_reminder', contextId: mensagens[0].id });
 }
 
 export async function sendTestMail(to) {
