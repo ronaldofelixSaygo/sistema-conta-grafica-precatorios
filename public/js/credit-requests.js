@@ -152,6 +152,17 @@ window['VIEW_credit-requests'] = (() => {
     };
   }
 
+  // ---------- Listagem: filtros, cards e ordenação ----------
+  let listCache = [];
+  // Mantidos no módulo para sobreviver a re-render (abrir/fechar detalhe etc.)
+  const flt = { de: '', ate: '', cli: '', status: '', esc: '' };
+  const sortState = { idx: 0, dir: 'desc' };
+  const ST_LABEL = { DRAFT: 'Rascunho', SENT: 'Enviada', IN_PROGRESS: 'Em andamento', RESOLVED: 'Resolvida', CANCELED: 'Cancelada' };
+  const MOD_LABEL = r => r.modalidade === 'AL_NF' ? 'Alagoas NF (4%)' : 'Alagoas Dif (1.2%)';
+  const esc = s => UI.escapeHtml(s);
+  // Data local AAAA-MM-DD (para comparar com <input type=date>)
+  const localYmd = v => { const d = new Date(v); if (isNaN(d)) return ''; const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+
   async function render() {
     const el = document.getElementById('view-credit-requests');
     el.innerHTML = '<div class="muted">Carregando...</div>';
@@ -161,18 +172,87 @@ window['VIEW_credit-requests'] = (() => {
         API.get('/api/clientes', null, { ttl: 60000 }).catch(() => []),
       ]);
       clientesCache = clientes;
+      listCache = list;
       const role = AUTH.role();
       const canCreate = role === 'CLIENT' || role === 'SAYGO' || role === 'ADM';
+
+      // Opções dos filtros vêm da própria lista (só o que existe).
+      const clis = [...new Map(list.filter(r => r.cliente).map(r => [String(r.cliente.id ?? r.clienteId), r.cliente.nome])).entries()]
+        .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'));
+      const escs = [...new Set(list.map(r => r.partnerOfficeName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+      const sts = Object.keys(ST_LABEL).filter(k => list.some(r => r.status === k));
+      const opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(label)}</option>`;
+
       el.innerHTML = `
-        <div class="page-toolbar">
-          <div class="muted small">${list.length} solicitação(ões)</div>
+        <div class="list-filters">
+          <label class="f"><span>De</span><input type="date" id="cr-f-de" value="${flt.de}"></label>
+          <label class="f"><span>Até</span><input type="date" id="cr-f-ate" value="${flt.ate}"></label>
+          <label class="f grow"><span>Cliente</span><select id="cr-f-cli"><option value="">Todos clientes</option>${clis.map(([id, n]) => opt(id, n, flt.cli)).join('')}</select></label>
+          <label class="f"><span>Status</span><select id="cr-f-status" data-no-combo><option value="">Todos status</option>${sts.map(k => opt(k, ST_LABEL[k], flt.status)).join('')}</select></label>
+          <label class="f"><span>Escritório</span><select id="cr-f-esc"><option value="">Todos escritórios</option>${escs.map(e => opt(e, e, flt.esc)).join('')}</select></label>
+          <button class="btn small" id="cr-f-clear" type="button">Limpar</button>
           <span style="flex:1"></span>
           ${canCreate ? `<button class="btn primary" id="cr-new">+ Nova solicitação</button>` : ''}
         </div>
+        <div id="cr-kpis"></div>
+        <div class="muted small" id="cr-count" style="margin:.4rem 0"></div>
         <div id="cr-list"></div>`;
-      drawList(list);
+
+      const bind = (id, key) => {
+        const inp = document.getElementById(id);
+        const h = () => { flt[key] = inp.value; applyFilters(); };
+        inp.addEventListener('change', h);
+        if (inp.type === 'date') inp.addEventListener('input', h);
+      };
+      bind('cr-f-de', 'de'); bind('cr-f-ate', 'ate'); bind('cr-f-cli', 'cli'); bind('cr-f-status', 'status'); bind('cr-f-esc', 'esc');
+      document.getElementById('cr-f-clear').onclick = () => { Object.keys(flt).forEach(k => flt[k] = ''); render(); };
       if (canCreate) document.getElementById('cr-new').onclick = openWizard;
-    } catch (e) { el.innerHTML = `<div class="err">${e.message}</div>`; }
+      applyFilters();
+    } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  }
+
+  function filteredList() {
+    return listCache.filter(r => {
+      const d = localYmd(r.createdAt);
+      if (flt.de && d < flt.de) return false;
+      if (flt.ate && d > flt.ate) return false;
+      if (flt.cli && String(r.cliente?.id ?? r.clienteId) !== flt.cli) return false;
+      if (flt.status && r.status !== flt.status) return false;
+      if (flt.esc && r.partnerOfficeName !== flt.esc) return false;
+      return true;
+    });
+  }
+
+  function applyFilters() {
+    const rows = filteredList();
+    drawKpis(rows);
+    const cnt = document.getElementById('cr-count');
+    if (cnt) cnt.textContent = rows.length === listCache.length
+      ? `${rows.length} solicitação(ões)`
+      : `${rows.length} de ${listCache.length} solicitação(ões)`;
+    drawList(rows);
+  }
+
+  function drawKpis(rows) {
+    const el = document.getElementById('cr-kpis'); if (!el) return;
+    const val = r => Number(r.creditosACompar) || 0;
+    const agg = pred => { const f = rows.filter(pred); return { n: f.length, v: f.reduce((s, r) => s + val(r), 0) }; };
+    const ativas  = agg(r => r.status !== 'CANCELED');
+    const rasc    = agg(r => r.status === 'DRAFT');
+    const enviad  = agg(r => r.status === 'SENT' || r.status === 'IN_PROGRESS');
+    const resolv  = agg(r => r.status === 'RESOLVED');
+    const cancel  = agg(r => r.status === 'CANCELED');
+    const ticket  = ativas.n ? ativas.v / ativas.n : 0;
+    const qtd = n => `${UI.fmtNum(n)} solicitação${n === 1 ? '' : 'ões'}`;
+    const card = (cls, l, v, sub) => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v sm">${v}</div><div class="s">${sub}</div></div>`;
+    el.innerHTML = `<div class="kpi-grid">
+      ${card('', 'Total de créditos', UI.fmtMoney(ativas.v), qtd(ativas.n) + (cancel.n ? ' · sem canceladas' : ''))}
+      ${card('a', 'Rascunho', UI.fmtMoney(rasc.v), qtd(rasc.n))}
+      ${card('b', 'Enviadas / em andamento', UI.fmtMoney(enviad.v), qtd(enviad.n))}
+      ${card('g', 'Resolvidas', UI.fmtMoney(resolv.v), qtd(resolv.n))}
+      ${card('p', 'Ticket médio', UI.fmtMoney(ticket), 'por solicitação')}
+      ${cancel.n ? card('r', 'Canceladas', UI.fmtMoney(cancel.v), qtd(cancel.n)) : ''}
+    </div>`;
   }
 
   function statusPill(s) {
@@ -180,24 +260,29 @@ window['VIEW_credit-requests'] = (() => {
     return `<span class="pill ${c[s]||'amber'}">${s}</span>`;
   }
 
+  const LIST_COLS = [
+    { label: 'Quando', firstDir: 'desc', get: r => UI.fmtDateTime(r.createdAt), sortVal: r => new Date(r.createdAt).getTime() || null },
+    { label: 'Cliente', get: r => r.cliente?.nome },
+    { label: 'Escritório', get: r => r.partnerOfficeName },
+    { label: 'Modalidade', get: MOD_LABEL },
+    { label: 'Créditos', align: 'right', html: true, firstDir: 'desc', get: r => `<strong>${UI.fmtMoney(r.creditosACompar)}</strong>`, sortVal: r => Number(r.creditosACompar) || 0 },
+    { label: 'Status', html: true, get: r => statusPill(r.status), sortVal: r => r.status },
+    { label: '', html: true, get: r => `<button class="btn small" data-open="${r.id}">Abrir</button>` },
+  ];
+
   function drawList(list) {
     const el = document.getElementById('cr-list');
-    if (!list.length) { el.innerHTML = '<div class="muted small" style="padding:1rem">Sem solicitações.</div>'; return; }
-    el.innerHTML = UI.table({
-      cols: [
-        { label: 'Quando', get: r => UI.fmtDateTime(r.createdAt) },
-        { label: 'Cliente', get: r => r.cliente?.nome },
-        { label: 'Escritório', get: r => r.partnerOfficeName },
-        { label: 'Modalidade', get: r => r.modalidade === 'AL_NF' ? 'Alagoas NF (4%)' : 'Alagoas Dif (1.2%)' },
-        { label: 'Créditos', align: 'right', html: true, get: r => `<strong>${UI.fmtMoney(r.creditosACompar)}</strong>` },
-        { label: 'Status', html: true, get: r => statusPill(r.status) },
-        { label: '', html: true, get: r => `<button class="btn small" data-open="${r.id}">Abrir</button>` },
-      ],
-      rows: list,
-    });
+    if (!el) return;
+    if (!list.length) {
+      el.innerHTML = `<div class="muted small" style="padding:1rem">${listCache.length ? 'Nenhuma solicitação com esses filtros.' : 'Sem solicitações.'}</div>`;
+      return;
+    }
+    const rows = UI.sortRows(list, LIST_COLS, sortState);
+    el.innerHTML = UI.table({ cols: LIST_COLS, rows, sort: sortState });
+    UI.bindSort(el, sortState, () => drawList(list));
     el.onclick = e => {
       const id = e.target.getAttribute('data-open');
-      if (id) openDetail(list.find(x => x.id === id));
+      if (id) openDetail(listCache.find(x => x.id === id));
     };
   }
 

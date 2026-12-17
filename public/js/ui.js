@@ -66,9 +66,17 @@ window.UI = (() => {
     }[c]));
   }
 
-  function table({ cols, rows, empty='Sem registros' }) {
+  // sort (opcional): { idx, dir: 'asc'|'desc' } — torna os cabeçalhos clicáveis.
+  // Use UI.sortRows() para ordenar e UI.bindSort() para ligar o clique.
+  function table({ cols, rows, empty='Sem registros', sort=null }) {
     if (!rows || !rows.length) return `<div class="muted small" style="padding:1rem">${empty}</div>`;
-    const thead = cols.map(c => `<th class="${c.align==='right'?'num':''}">${escapeHtml(c.label)}</th>`).join('');
+    const thead = cols.map((c, i) => {
+      const sortable = sort && c.label && c.sortable !== false;
+      const cls = [c.align==='right' ? 'num' : '', sortable ? 'th-sort' : '', sortable && sort.idx === i ? 'th-sorted' : ''].filter(Boolean).join(' ');
+      const arrow = sortable ? `<span class="sort-arrow">${sort.idx === i ? (sort.dir === 'desc' ? '▼' : '▲') : '↕'}</span>` : '';
+      const attrs = sortable ? ` data-sort-idx="${i}" data-first-dir="${c.firstDir || 'asc'}" title="Ordenar por ${escapeHtml(c.label)}"` : '';
+      return `<th class="${cls}"${attrs}>${escapeHtml(c.label)}${arrow}</th>`;
+    }).join('');
     const trs = rows.map(r => {
       const tds = cols.map(c => {
         const raw = typeof c.get === 'function' ? c.get(r) : r[c.key];
@@ -80,5 +88,35 @@ window.UI = (() => {
     return `<table class="table"><thead><tr>${thead}</tr></thead><tbody>${trs}</tbody></table>`;
   }
 
-  return { toast, openModal, closeModal, fmtMoney, fmtNum, fmtDate, fmtDateTime, escapeHtml, table };
+  // Ordena uma cópia das linhas pela coluna sort.idx. Cada coluna pode ter
+  // sortVal(r) (número, data ou texto); senão usa get(r)/r[key].
+  // Valores vazios vão sempre para o fim.
+  function sortRows(rows, cols, sort) {
+    if (!sort || sort.idx == null || !cols[sort.idx]) return rows;
+    const c = cols[sort.idx];
+    const val = r => {
+      const v = typeof c.sortVal === 'function' ? c.sortVal(r) : (typeof c.get === 'function' ? c.get(r) : r[c.key]);
+      return v instanceof Date ? v.getTime() : v;
+    };
+    const m = sort.dir === 'desc' ? -1 : 1;
+    return rows.map(r => [r, val(r)]).sort(([, x], [, y]) => {
+      const ex = x == null || x === '' || x === '—', ey = y == null || y === '' || y === '—';
+      if (ex || ey) return ex === ey ? 0 : (ex ? 1 : -1);
+      if (typeof x === 'number' && typeof y === 'number') return (x - y) * m;
+      return String(x).localeCompare(String(y), 'pt-BR', { numeric: true, sensitivity: 'base' }) * m;
+    }).map(([r]) => r);
+  }
+  function bindSort(container, sort, redraw) {
+    if (!container) return;
+    container.querySelectorAll('th[data-sort-idx]').forEach(th => {
+      th.onclick = () => {
+        const i = Number(th.dataset.sortIdx);
+        if (sort.idx === i) sort.dir = sort.dir === 'asc' ? 'desc' : 'asc';
+        else { sort.idx = i; sort.dir = th.dataset.firstDir || 'asc'; }
+        redraw();
+      };
+    });
+  }
+
+  return { toast, openModal, closeModal, fmtMoney, fmtNum, fmtDate, fmtDateTime, escapeHtml, table, sortRows, bindSort };
 })();

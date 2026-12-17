@@ -583,3 +583,19 @@ form label{position:relative}
 @media (max-width:1100px){
   .modal{width:min(640px,94vw)}
 }
+
+/* Tabelas ordenáveis + filtros/cards das listas (Créditos, Desonerações) */
+.table th.th-sort{cursor:pointer;user-select:none;white-space:nowrap}
+.table th.th-sort:hover{color:var(--primary)}
+.table th .sort-arrow{font-size:10px;margin-left:4px;opacity:.35}
+.table th.th-sorted .sort-arrow{opacity:1;color:var(--primary)}
+.list-filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin-bottom:1rem}
+.list-filters .f{display:flex;flex-direction:column;gap:3px}
+.list-filters .f > span{font-size:11px;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+.list-filters input,.list-filters select{background:var(--s2);border:1px solid var(--bd2);border-radius:6px;padding:7px 10px;color:var(--t1);min-width:140px;font-size:13px}
+.list-filters input[type=date]{min-width:130px}
+.list-filters .f.grow{flex:1;min-width:220px}
+.list-filters .f.grow select,.list-filters .f.grow input{width:100%}
+html[data-theme="light"] .list-filters input,html[data-theme="light"] .list-filters select{background:var(--s1) !important;color:var(--t1) !important}
+.kpi .s{font-size:12px;color:var(--t3);margin-top:4px}
+.kpi .v.sm{font-size:1.25rem}

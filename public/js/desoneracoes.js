@@ -58,72 +58,121 @@ window.VIEW_desoneracoes = (() => {
     } catch (e) { el.innerHTML = `<div class="err">${UI.escapeHtml(e.message)}</div>`; }
   }
 
+  // Filtros/ordenação mantidos no módulo (sobrevivem a re-render).
+  const flt = { de: '', ate: '', cli: '', step: '', status: '', parc: '', modal: '' };
+  const sortState = { idx: 0, dir: 'desc' };
+  const localYmd = v => { const d = new Date(v); if (isNaN(d)) return ''; const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+  const stepIdx = r => r.status === 'CONCLUIDA' || r.currentStep === 'CONCLUIDO' ? STEP_ORDER.length : STEP_ORDER.indexOf(r.currentStep);
+
   function drawList() {
     const el = document.getElementById('view-desoneracoes');
     // REGRA: só CLIENTE (do próprio cadastro) ou STAFF (ADM/SAYGO) podem criar
     // uma nova desoneração. Parceiros só atuam nas etapas atribuídas a eles.
     const canCreate = AUTH.isStaff() || AUTH.role() === 'CLIENT';
-    const escritorios = [...new Set(parceirosCache.filter(p => (p.kindCode||p.type)==='ESCRITORIO').map(p => p.nome))];
-    const despachantes = parceirosCache.filter(p => (p.kindCode||p.type) !== 'ESCRITORIO');
+    const sel = (v, cur) => String(v) === String(cur) ? ' selected' : '';
+    const modais = [...new Set(listCache.map(r => r.modal).filter(Boolean))];
 
     el.innerHTML = `
-      <div class="page-toolbar">
-        <select id="des-cli"><option value="">Todos clientes</option>${clientesCache.map(c => `<option value="${c.id}">${UI.escapeHtml(c.nome)}</option>`).join('')}</select>
-        <select id="des-step">
+      <div class="list-filters">
+        <label class="f"><span>De</span><input type="date" id="des-de" value="${flt.de}"></label>
+        <label class="f"><span>Até</span><input type="date" id="des-ate" value="${flt.ate}"></label>
+        <label class="f grow"><span>Cliente</span><select id="des-cli"><option value="">Todos clientes</option>${clientesCache.map(c => `<option value="${c.id}"${sel(c.id, flt.cli)}>${UI.escapeHtml(c.nome)}</option>`).join('')}</select></label>
+        <label class="f"><span>Etapa</span><select id="des-step" data-no-combo>
           <option value="">Todas etapas</option>
-          ${STEP_ORDER.map(s => `<option value="${s}">${STEP_LABELS[s]}</option>`).join('')}
-          <option value="CONCLUIDO">${STEP_LABELS.CONCLUIDO}</option>
-        </select>
-        <select id="des-status">
+          ${STEP_ORDER.map(s => `<option value="${s}"${sel(s, flt.step)}>${STEP_LABELS[s]}</option>`).join('')}
+          <option value="CONCLUIDO"${sel('CONCLUIDO', flt.step)}>${STEP_LABELS.CONCLUIDO}</option>
+        </select></label>
+        <label class="f"><span>Status</span><select id="des-status" data-no-combo>
           <option value="">Todos status</option>
-          <option value="EM_ANDAMENTO">Em andamento</option>
-          <option value="AGUARDANDO_APROVACAO">Aguardando aprovação</option>
-          <option value="CONCLUIDA">Concluída</option>
-          <option value="CANCELADA">Cancelada</option>
-        </select>
-        <select id="des-parc"><option value="">Filtrar por parceiro</option>${parceirosCache.map(p => `<option value="${p.id}">${UI.escapeHtml(p.nome)}</option>`).join('')}</select>
+          <option value="EM_ANDAMENTO"${sel('EM_ANDAMENTO', flt.status)}>Em andamento</option>
+          <option value="AGUARDANDO_APROVACAO"${sel('AGUARDANDO_APROVACAO', flt.status)}>Aguardando aprovação</option>
+          <option value="CONCLUIDA"${sel('CONCLUIDA', flt.status)}>Concluída</option>
+          <option value="CANCELADA"${sel('CANCELADA', flt.status)}>Cancelada</option>
+        </select></label>
+        <label class="f"><span>Modal</span><select id="des-modal" data-no-combo><option value="">Todos</option>${modais.map(m => `<option value="${m}"${sel(m, flt.modal)}>${MODAL_LABELS[m] || m}</option>`).join('')}</select></label>
+        <label class="f"><span>Parceiro (escritório / despachante)</span><select id="des-parc"><option value="">Todos parceiros</option>${parceirosCache.map(p => `<option value="${p.id}"${sel(p.id, flt.parc)}>${UI.escapeHtml(p.nome)}</option>`).join('')}</select></label>
+        <button class="btn small" id="des-clear" type="button">Limpar</button>
         ${canCreate ? '<button class="btn primary" id="des-new" style="margin-left:auto">+ Nova desoneração</button>' : ''}
       </div>
-      <div class="muted small" style="margin:.4rem 0">${listCache.length} desoneração(ões)</div>
+      <div id="des-kpis"></div>
+      <div class="muted small" id="des-count" style="margin:.4rem 0"></div>
       <div id="des-table"></div>`;
 
-    document.getElementById('des-cli').onchange = applyFilters;
-    document.getElementById('des-step').onchange = applyFilters;
-    document.getElementById('des-status').onchange = applyFilters;
-    document.getElementById('des-parc').onchange = applyFilters;
+    const bind = (id, key) => {
+      const inp = document.getElementById(id);
+      const h = () => { flt[key] = inp.value; applyFilters(); };
+      inp.addEventListener('change', h);
+      if (inp.type === 'date') inp.addEventListener('input', h);
+    };
+    bind('des-de', 'de'); bind('des-ate', 'ate'); bind('des-cli', 'cli'); bind('des-step', 'step');
+    bind('des-status', 'status'); bind('des-modal', 'modal'); bind('des-parc', 'parc');
+    document.getElementById('des-clear').onclick = () => { Object.keys(flt).forEach(k => flt[k] = ''); drawList(); };
     if (canCreate) document.getElementById('des-new').onclick = openCreateForm;
-    drawTable(listCache);
+    applyFilters();
   }
   function applyFilters() {
-    const cli = document.getElementById('des-cli').value;
-    const step = document.getElementById('des-step').value;
-    const st = document.getElementById('des-status').value;
-    const parc = document.getElementById('des-parc').value;
-    let rows = listCache;
-    if (cli)  rows = rows.filter(r => String(r.cliente?.id) === cli);
-    if (step) rows = rows.filter(r => r.currentStep === step);
-    if (st)   rows = rows.filter(r => r.status === st);
-    if (parc) rows = rows.filter(r => (r.steps||[]).some(s => s.parceiroId === parc));
+    const rows = listCache.filter(r => {
+      const d = localYmd(r.createdAt);
+      if (flt.de && d < flt.de) return false;
+      if (flt.ate && d > flt.ate) return false;
+      if (flt.cli && String(r.cliente?.id) !== flt.cli) return false;
+      if (flt.step && r.currentStep !== flt.step) return false;
+      if (flt.status && r.status !== flt.status) return false;
+      if (flt.modal && r.modal !== flt.modal) return false;
+      if (flt.parc && !(r.steps || []).some(s => s.parceiroId === flt.parc)) return false;
+      return true;
+    });
+    drawKpis(rows);
+    const cnt = document.getElementById('des-count');
+    if (cnt) cnt.textContent = rows.length === listCache.length
+      ? `${rows.length} desoneração(ões)`
+      : `${rows.length} de ${listCache.length} desoneração(ões)`;
     drawTable(rows);
   }
+  function drawKpis(rows) {
+    const el = document.getElementById('des-kpis'); if (!el) return;
+    const val = r => Number(r.valorIcmsDesonerado) || 0;
+    const agg = pred => { const f = rows.filter(pred); return { n: f.length, v: f.reduce((s, r) => s + val(r), 0) }; };
+    const ativas = agg(r => r.status !== 'CANCELADA');
+    const andam  = agg(r => r.status === 'EM_ANDAMENTO');
+    const aguard = agg(r => r.status === 'AGUARDANDO_APROVACAO');
+    const concl  = agg(r => r.status === 'CONCLUIDA');
+    const mar    = agg(r => r.status !== 'CANCELADA' && r.modal === 'MARITIMO');
+    const aer    = agg(r => r.status !== 'CANCELADA' && r.modal === 'AEREO');
+    const parada = agg(r => r.status === 'EM_ANDAMENTO' && r.currentStep === 'DOCS_DESPACHANTE');
+    const qtd = n => `${UI.fmtNum(n)} processo${n === 1 ? '' : 's'}`;
+    const card = (cls, l, v, sub) => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v sm">${v}</div><div class="s">${sub}</div></div>`;
+    el.innerHTML = `<div class="kpi-grid">
+      ${card('', 'ICMS desonerado total', UI.fmtMoney(ativas.v), qtd(ativas.n) + ' · sem canceladas')}
+      ${card('a', 'Em andamento', UI.fmtMoney(andam.v), qtd(andam.n))}
+      ${card('b', 'Aguardando aprovação', UI.fmtMoney(aguard.v), qtd(aguard.n))}
+      ${card('g', 'Concluídas', UI.fmtMoney(concl.v), qtd(concl.n))}
+      ${card('p', 'Marítimo', UI.fmtMoney(mar.v), qtd(mar.n))}
+      ${card('p', 'Aéreo', UI.fmtMoney(aer.v), qtd(aer.n))}
+      ${card('r', 'Parados em Docs do Despachante', UI.fmtNum(parada.n), 'etapa 1 · aguardando documentos')}
+    </div>`;
+  }
+  const TABLE_COLS = [
+    { label: 'Quando', firstDir: 'desc', get: r => UI.fmtDateTime(r.createdAt), sortVal: r => new Date(r.createdAt).getTime() || null },
+    { label: 'Cliente', get: r => r.cliente?.nome },
+    { label: 'Nº Processo', get: r => r.numeroProcesso || '—' },
+    { label: 'DUIMP/DI', get: r => r.duimpDi || '—' },
+    { label: 'Modal', get: r => MODAL_LABELS[r.modal] || r.modal },
+    { label: 'Etapa', get: r => STEP_LABELS[r.currentStep] || r.currentStep, sortVal: stepIdx },
+    { label: 'ICMS desonerado', align:'right', firstDir: 'desc', get: r => UI.fmtMoney(r.valorIcmsDesonerado||0), sortVal: r => Number(r.valorIcmsDesonerado) || 0 },
+    { label: 'Status', html: true, get: r => statusPill(r.status), sortVal: r => r.status },
+    { label: '', html: true, get: r => `<button class="btn small" data-open="${r.id}">Abrir</button>` },
+  ];
   function drawTable(rows) {
     const html = UI.table({
-      cols: [
-        { label: 'Quando', get: r => UI.fmtDateTime(r.createdAt) },
-        { label: 'Cliente', get: r => r.cliente?.nome },
-        { label: 'Nº Processo', get: r => r.numeroProcesso || '—' },
-        { label: 'DUIMP/DI', get: r => r.duimpDi || '—' },
-        { label: 'Modal', get: r => MODAL_LABELS[r.modal] || r.modal },
-        { label: 'Etapa', get: r => STEP_LABELS[r.currentStep] || r.currentStep },
-        { label: 'ICMS desonerado', align:'right', get: r => UI.fmtMoney(r.valorIcmsDesonerado||0) },
-        { label: 'Status', html: true, get: r => statusPill(r.status) },
-        { label: '', html: true, get: r => `<button class="btn small" data-open="${r.id}">Abrir</button>` },
-      ],
-      rows,
-      empty: 'Nenhuma desoneração.',
+      cols: TABLE_COLS,
+      rows: UI.sortRows(rows, TABLE_COLS, sortState),
+      sort: sortState,
+      empty: listCache.length ? 'Nenhuma desoneração com esses filtros.' : 'Nenhuma desoneração.',
     });
     const tbl = document.getElementById('des-table');
     tbl.innerHTML = html;
+    UI.bindSort(tbl, sortState, () => drawTable(rows));
     tbl.onclick = e => {
       const id = e.target.getAttribute('data-open');
       if (id) openDetail(id);
